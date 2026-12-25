@@ -32,7 +32,7 @@ test('first API uses the base folders and API_URL; the others get /<name> and <N
   assert.equal(core.routesOut, 'src/app/api');
   assert.equal(core.servicesOut, 'src/services');
   assert.equal(core.apiEnvVar, 'API_URL');
-  assert.deepEqual(core.apiClient, { outputPath: 'src/lib/apiClient.ts', cookieName: 'token', deviceTracking: false, unauthorizedRedirect: '/login' });
+  assert.deepEqual(core.apiClient, { outputPath: 'src/lib/apiClient.ts', cookieName: 'token', deviceTracking: false, unauthorizedRedirect: '/login', httpOnly: false });
   assert.equal(core.fetchBackend.outputPath, 'src/lib/fetchBackend.ts');
   assert.equal(core.stripPathPrefix, 'auto');
   assert.equal(core.fullBackendPath, true);

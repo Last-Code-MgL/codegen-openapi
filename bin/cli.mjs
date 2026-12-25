@@ -218,16 +218,18 @@ function validateApisConfig(cfg) {
   if (cfg.auth !== undefined && cfg.auth !== false) {
     if (!isObject(cfg.auth)) errors.push('"auth" must be { cookie: \'name\' } or false');
     else {
-      unknownKeys(cfg.auth, ['cookie', 'loginPath'], 'auth.', errors);
+      unknownKeys(cfg.auth, ['cookie', 'loginPath', 'httpOnly'], 'auth.', errors);
       if (typeof cfg.auth.cookie !== 'string' || !cfg.auth.cookie) errors.push('"auth.cookie" must be the cookie name, e.g. \'accessToken\'');
       if (cfg.auth.loginPath !== undefined && typeof cfg.auth.loginPath !== 'string') errors.push('"auth.loginPath" must be a string');
+      if (cfg.auth.httpOnly !== undefined && typeof cfg.auth.httpOnly !== 'boolean') errors.push('"auth.httpOnly" must be true or false');
+      if (cfg.auth.httpOnly && cfg.framework === 'react') errors.push('"auth.httpOnly" needs Next.js: in React the browser reads the cookie to send the token');
     }
   }
 
   for (const [key, known] of [
     ['output', ['routes', 'services', 'hooks', 'lib']],
     ['apiClient', ['deviceTracking', 'importPath']],
-    ['fetchBackend', ['timeout']],
+    ['fetchBackend', ['timeout', 'onRequest']],
   ]) {
     if (cfg[key] === undefined) continue;
     if (!isObject(cfg[key])) { errors.push(`"${key}" must be an object`); continue; }
@@ -238,6 +240,11 @@ function validateApisConfig(cfg) {
   }
   if (cfg.fetchBackend?.timeout !== undefined && !(typeof cfg.fetchBackend.timeout === 'number' && cfg.fetchBackend.timeout > 0)) {
     errors.push('"fetchBackend.timeout" must be a positive number of milliseconds');
+  }
+  const onRequest = cfg.fetchBackend?.onRequest;
+  if (onRequest !== undefined) {
+    if (typeof onRequest !== 'string' || !onRequest) errors.push('"fetchBackend.onRequest" must be the path of a module, e.g. \'./src/lib/onRequest.ts\'');
+    else if (cfg.framework === 'react') errors.push('"fetchBackend.onRequest" only applies to Next.js');
   }
   if (cfg.afterGenerate !== undefined && ![cfg.afterGenerate].flat().every((s) => typeof s === 'string')) {
     errors.push('"afterGenerate" must be a command string or a list of commands');
@@ -436,7 +443,7 @@ function missingDependencies(cwd, apis) {
   const needDev = new Set();
   for (const api of apis) {
     need.add('axios');
-    if (api.apiClient && api.apiClient.cookieName) { need.add('js-cookie'); needDev.add('@types/js-cookie'); }
+    if (api.apiClient && api.apiClient.cookieName && !api.apiClient.httpOnly) { need.add('js-cookie'); needDev.add('@types/js-cookie'); }
     if (api.framework !== 'react' && api.fetchBackend) need.add('server-only');
     if (api.framework === 'react' && api.hooksMode === 'react-query') need.add('@tanstack/react-query');
   }
@@ -548,7 +555,7 @@ async function runGenerate(configPath, { prune = false } = {}) {
         (files) => `${String(files.length).padEnd(3)} ${isPages ? 'API routes' : 'route handlers'}  →  ${api.routesOut}/`,
         () => generate({
           spec, stripPathPrefix: api.stripPathPrefix, apiEnvVar: api.apiEnvVar, apiFallback: api.apiFallback,
-          routesOut: api.routesOut, fetchBackendFile: sharedHelper('fetchBackend'), backendPrefix, cwd,
+          routesOut: api.routesOut, fetchBackendFile: sharedHelper('fetchBackend'), backendPrefix, onRequest: api.onRequest, cwd,
         }),
       );
       totalRoutes += files?.length ?? 0;

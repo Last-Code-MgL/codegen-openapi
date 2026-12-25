@@ -202,3 +202,41 @@ export default {
   assert.ok(existsSync(join(cwd, 'src/app/api/payments/users/route.ts')), 'new API: its own folder');
   assert.ok(existsSync(join(cwd, 'src/services/payments/index.ts')));
 });
+
+test('fetchBackend.onRequest and auth.httpOnly reach every API, and js-cookie is not required', () => {
+  const cwd = project('hook', {
+    config: `export default {
+  auth: { cookie: 'token', httpOnly: true },
+  fetchBackend: { onRequest: './src/server/onRequest.ts' },
+  apis: { core: { spec: './spec.json' }, payments: { spec: './spec.json' } },
+};\n`,
+    dirs: ['src/server'],
+  });
+  writeFileSync(join(cwd, 'src/server/onRequest.ts'),
+    "import type { OnRequest } from '../lib/fetchBackend';\n\nconst onRequest: OnRequest = (_, headers) => { headers['x-app'] = 'web'; };\n\nexport default onRequest;\n");
+  const r = cli(cwd, ['generate', '--prune']);
+  assert.equal(r.status, 0, r.out);
+  assert.doesNotMatch(r.out, /js-cookie/);
+
+  assert.match(read(cwd, 'src/lib/fetchBackend.ts'), /import onRequest from '\.\.\/server\/onRequest';/);
+  for (const file of ['src/app/api/users/[userId]/route.ts', 'src/app/api/payments/users/[userId]/route.ts']) {
+    assert.match(read(cwd, file), /await beforeRequest\(request, headers\)/);
+  }
+  assert.ok(existsSync(join(cwd, 'src/server/onRequest.ts')), 'the hook is hand-written: --prune keeps it');
+  typecheck(cwd);
+});
+
+test('onRequest and httpOnly are rejected for React and for wrong types', () => {
+  const invalid = (name, config) => cli(project(name, { config: `export default ${config};\n` }), ['generate']);
+  const apis = "apis: { core: { spec: './spec.json' } }";
+
+  let r = invalid('hook-react', `{ framework: 'react', auth: { cookie: 't', httpOnly: true }, fetchBackend: { onRequest: './a.ts' }, ${apis} }`);
+  assert.equal(r.status, 1);
+  assert.match(r.out, /"auth\.httpOnly" needs Next\.js/);
+  assert.match(r.out, /"fetchBackend\.onRequest" only applies to Next\.js/);
+
+  r = invalid('hook-types', `{ auth: { cookie: 't', httpOnly: 'yes' }, fetchBackend: { onRequest: () => {} }, ${apis} }`);
+  assert.equal(r.status, 1);
+  assert.match(r.out, /"auth\.httpOnly" must be true or false/);
+  assert.match(r.out, /"fetchBackend\.onRequest" must be the path of a module/);
+});

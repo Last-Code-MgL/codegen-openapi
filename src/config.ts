@@ -56,6 +56,12 @@ export interface AuthConfig {
   cookie: string;
   /** Where the browser goes on a 401. @default '/auth' */
   loginPath?: string;
+  /**
+   * The cookie is `httpOnly` (Next.js only). The browser code never touches it and, since it can't
+   * tell whether a session existed, every 401 goes to `loginPath` unless already there.
+   * @default false
+   */
+  httpOnly?: boolean;
 }
 
 export interface Config {
@@ -95,6 +101,13 @@ export interface Config {
   fetchBackend?: {
     /** Request timeout in ms. @default 15000 */
     timeout?: number;
+    /**
+     * Your own module, called before every request the route handlers send to the backend. Its
+     * default export gets the incoming request and the headers about to be sent: change the headers
+     * in place, or return a `Response` to answer without calling the backend.
+     * Path from the project root ('./src/lib/onRequest.ts') or an import alias ('@/lib/onRequest').
+     */
+    onRequest?: string;
   };
 
   /**
@@ -126,8 +139,10 @@ export interface ResolvedApi {
   stripPathPrefix: string;
   cookieName?: string;
   apiClientPath?: string;
-  apiClient: false | { outputPath?: string; cookieName?: string; deviceTracking?: boolean; unauthorizedRedirect?: string };
-  fetchBackend: false | { outputPath?: string; cookieName?: string; timeout?: number };
+  apiClient: false | { outputPath?: string; cookieName?: string; deviceTracking?: boolean; unauthorizedRedirect?: string; httpOnly?: boolean };
+  fetchBackend: false | { outputPath?: string; cookieName?: string; timeout?: number; onRequest?: string };
+  /** The route handlers call the fetchBackend.onRequest hook. */
+  onRequest: boolean;
   include?: OperationFilter;
   exclude?: OperationFilter;
   /**
@@ -208,11 +223,13 @@ export function normalizeConfig(raw: Config | CodegenConfig | CodegenConfig[]): 
             cookieName,
             deviceTracking: raw.apiClient?.deviceTracking ?? false,
             unauthorizedRedirect: (auth && auth.loginPath) || '/auth',
+            httpOnly: (auth && auth.httpOnly) || false,
           }
         : false,
       fetchBackend: first && !isReact
-        ? { outputPath: `${base.lib}/fetchBackend.ts`, cookieName, timeout: raw.fetchBackend?.timeout }
+        ? { outputPath: `${base.lib}/fetchBackend.ts`, cookieName, timeout: raw.fetchBackend?.timeout, onRequest: raw.fetchBackend?.onRequest }
         : false,
+      onRequest: !isReact && !!raw.fetchBackend?.onRequest,
       include: api.include,
       exclude: api.exclude,
       fullBackendPath: true,
@@ -244,6 +261,7 @@ function normalizeLegacyEntry(cfg: CodegenConfig): ResolvedApi {
     fetchBackend: cfg.fetchBackend === false || framework === 'react'
       ? false
       : { cookieName: cfg.cookieName, ...(cfg.fetchBackend ?? {}) },
+    onRequest: false,
     include: (cfg as any).include,
     exclude: (cfg as any).exclude,
     fullBackendPath: false,

@@ -77,9 +77,9 @@ async function load(dir) {
   return mod;
 }
 
-async function setup(name) {
+async function setup(name, options = {}) {
   const dir = freshDir(name);
-  generateApiClient({ cookieName: 'token', unauthorizedRedirect: '/login', outputPath: 'src/lib/apiClient.ts' }, dir);
+  generateApiClient({ cookieName: 'token', unauthorizedRedirect: '/login', outputPath: 'src/lib/apiClient.ts', ...options }, dir);
   await generateServices({
     spec, stripPathPrefix: '/api', servicesOut: 'src/services', routesOut: 'src/app/api', framework: 'nextjs', cwd: dir,
   });
@@ -135,6 +135,23 @@ test('apiClient: 401 redirects only when the request carried a token', async () 
     window.location = { pathname: '/login', href: '' };
     globalThis.__cookies = { token: 'expired' };
     await assert.rejects(apiClient.get('/unauthorized/me'));
+    assert.equal(window.location.href, '');
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test('apiClient with httpOnly: never touches the cookie and any 401 outside the login page redirects', async () => {
+  const { dir, apiClient } = await setup('client-http-only', { httpOnly: true });
+  assert.doesNotMatch(readFileSync(join(dir, 'src/lib/apiClient.ts'), 'utf-8'), /js-cookie|Cookies/);
+  globalThis.window = { location: { pathname: '/checkout', href: '' } };
+
+  try {
+    await assert.rejects(apiClient.get('/unauthorized/me'), (e) => e.response.status === 401);
+    assert.equal(window.location.href, '/login');
+
+    window.location = { pathname: '/login', href: '' };
+    await assert.rejects(apiClient.post('/unauthorized/login'), (e) => e.response.status === 401);
     assert.equal(window.location.href, '');
   } finally {
     delete globalThis.window;

@@ -36,12 +36,12 @@ export default defineConfig({ apis: { core: { spec: './openapi.json' } } });
 |---|---|---|
 | [`framework`](#framework) | `'nextjs'` | `'nextjs'`, `'nextjs-pages'` ou `'react'` |
 | [`apis`](#apis) | **obrigatório** | uma entrada por backend |
-| [`auth`](#auth) | — (sem auth) | `{ cookie, loginPath }` |
+| [`auth`](#auth) | — (sem auth) | `{ cookie, loginPath, httpOnly }` |
 | [`hooks`](#hooks) | `'react-query'` | só React: `'react-query'` ou `'fetch'` |
 | [`output`](#output) | `src/...` | pastas base |
 | [`afterGenerate`](#aftergenerate) | — | comandos para rodar depois de gerar |
 | [`apiClient`](#apiclient) | — | `{ deviceTracking, importPath }` |
-| [`fetchBackend`](#fetchbackend) | — | `{ timeout }` |
+| [`fetchBackend`](#fetchbackend) | — | `{ timeout, onRequest }` |
 
 ### `framework`
 
@@ -74,6 +74,14 @@ O cookie com o JWT do usuário. O código gerado envia o token ao backend como `
 - **React** — o navegador lê com `js-cookie`, então ele não pode ser `httpOnly`
 
 Quando uma requisição que levava o token recebe `401` (sessão expirada ou revogada), o cookie é removido e o navegador é levado para `loginPath` (padrão `/auth`). Um `401` numa requisição sem token — senha errada no formulário de login, por exemplo — volta para o seu código mostrar o erro. Omita o `auth` se você cuida da autenticação por conta própria.
+
+Com um cookie `httpOnly` (só Next.js), acrescente `httpOnly: true`:
+
+```js
+auth: { cookie: 'session', loginPath: '/login', httpOnly: true }
+```
+
+O código do navegador deixa de usar `js-cookie`. Como ele não consegue saber se havia uma sessão, todo `401` leva para `loginPath`, a não ser que a página já seja essa. Remover o cookie fica por conta do seu servidor. Se você mostra um formulário de login em outra página, não faça o login pelo service gerado.
 
 ### `hooks`
 
@@ -114,8 +122,35 @@ apiClient: {
 ### `fetchBackend`
 
 ```js
-fetchBackend: { timeout: 15000 }  // ms, nas chamadas dos route handlers ao backend
+fetchBackend: {
+  timeout: 15000,                        // ms, nas chamadas dos route handlers ao backend
+  onRequest: './src/lib/onRequest.ts',   // seu módulo, chamado antes de cada uma delas
+}
 ```
+
+O `onRequest` (só Next.js) é um arquivo escrito por você; ele nunca é sobrescrito nem removido. O export default recebe a requisição e os headers que serão enviados, em todas as APIs do config:
+
+- altere `headers` para decidir o que o backend recebe
+- devolva uma `Response` para responder sem chamar o backend
+- se ele lançar um erro, o backend não é chamado e o cliente recebe `500`
+
+```ts
+// src/lib/onRequest.ts
+import 'server-only';
+import type { OnRequest } from './fetchBackend';
+
+const onRequest: OnRequest = (request, headers) => {
+  const origin = request.headers.get('origin');
+  if (request.method !== 'GET' && origin !== process.env.SITE_URL) {
+    return Response.json({ message: 'Acesso negado' }, { status: 403 });
+  }
+  headers['x-internal-key'] = process.env.INTERNAL_KEY ?? '';
+};
+
+export default onRequest;
+```
+
+O caminho começa na raiz do projeto; um alias como `'@/lib/onRequest'` também funciona. Não leia o body da requisição no hook: ele é repassado depois. No Pages Router, `request` é um `NextApiRequest` (`request.headers.origin`).
 
 ## Opções de cada API
 

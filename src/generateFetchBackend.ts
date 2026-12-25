@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'fs';
 import { join, dirname } from 'path';
-import { stringLiteral } from './utils.js';
+import { relativeImport, stringLiteral } from './utils.js';
 
 export interface GenerateFetchBackendOptions {
   /** Output path relative to cwd @default 'src/lib/fetchBackend.ts' */
@@ -21,6 +21,46 @@ export interface GenerateFetchBackendOptions {
    * @default 'nextjs'
    */
   framework?: 'nextjs' | 'nextjs-pages';
+  /**
+   * Module whose default export runs before every request to the backend: a path from the project
+   * root ('./src/lib/onRequest.ts') or an import alias ('@/lib/onRequest').
+   */
+  onRequest?: string;
+}
+
+/** Import path of the onRequest module: file paths become relative imports, aliases are kept. */
+function hookImport(onRequest: string, outputPath: string) {
+  const isFile = /^\.{0,2}\//.test(onRequest) || /\.[mc]?[jt]s$/.test(onRequest);
+  return isFile ? relativeImport(dirname(outputPath), onRequest) : onRequest;
+}
+
+/** The hook's type and its typed re-export, used by the route handlers. */
+function onRequestHelpers(isPages: boolean) {
+  return `
+/**
+ * Runs before every request to the backend. Change \`headers\` in place to decide what is sent, or
+ * return a Response to answer without calling the backend. If it throws, the backend isn't called.
+ * Don't read the request body here: it is forwarded afterwards.
+ */
+export type OnRequest = (
+  request: ${isPages ? 'NextApiRequest' : 'Request'},
+  headers: Record<string, string>,
+) => Response | void | Promise<Response | void>;
+
+export const beforeRequest: OnRequest = onRequest;
+${isPages ? `
+/** Sends the Response returned by the onRequest hook through an API route. */
+export async function sendHookResponse(res: NextApiResponse, response: Response): Promise<void> {
+  response.headers.forEach((value, name) => {
+    if (name !== 'set-cookie') res.setHeader(name, value);
+  });
+  const cookies = response.headers.getSetCookie();
+  if (cookies.length) res.setHeader('set-cookie', cookies);
+
+  res.status(response.status);
+  res.end(Buffer.from(await response.arrayBuffer()));
+}
+` : ''}`;
 }
 
 /** Helpers for App Router route handlers (web Request / Response). */
@@ -136,6 +176,7 @@ export function generateFetchBackend({
   cookieName,
   timeout = 15_000,
   framework = 'nextjs',
+  onRequest,
 }: GenerateFetchBackendOptions, cwd: string): string {
   const isPages = framework === 'nextjs-pages';
 
@@ -143,7 +184,7 @@ export function generateFetchBackend({
 import 'server-only';
 import axios from 'axios';
 import https from 'node:https';
-${isPages ? `import type { NextApiRequest, NextApiResponse } from 'next';\n` : ''}
+${isPages ? `import type { NextApiRequest, NextApiResponse } from 'next';\n` : ''}${onRequest ? `import onRequest from ${stringLiteral(hookImport(onRequest, outputPath))};\n` : ''}
 const httpsAgent =
   process.env.BACKEND_IGNORE_SSL === 'true'
     ? new https.Agent({ rejectUnauthorized: false })
@@ -233,7 +274,7 @@ export async function fetchBackend(
     arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer,
   };
 }
-${isPages ? pagesRouterHelpers(cookieName) : appRouterHelpers(cookieName)}`;
+${isPages ? pagesRouterHelpers(cookieName) : appRouterHelpers(cookieName)}${onRequest ? onRequestHelpers(isPages) : ''}`;
 
   const absolutePath = join(cwd, outputPath);
   mkdirSync(dirname(absolutePath), { recursive: true });

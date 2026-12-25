@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`fetchBackend.onRequest`**: your own module, called before every request the Next.js route handlers send to the backend. It can add or replace headers (an internal key, the client IP, a token kept elsewhere) or return a `Response` to answer without calling the backend (e.g. refuse other origins). Without the option, the generated code is unchanged.
+- **`auth.httpOnly`**: for sessions kept in an `httpOnly` cookie. `apiClient.ts` stops using `js-cookie`, and a `401` redirects to `loginPath` — before, the redirect never happened with these cookies.
+
 ## 2.1.1
 
 ### Fixed
